@@ -12,6 +12,22 @@ console.log(values.flatMap(echo(3))) // [1,1,1,2,2,2,3,3,3]
 
 These notes explore function composition, functors and monads through small examples. Copy each code block separately into a recent Node.js REPL. The examples need no packages or network calls.
 
+### Predict the brackets
+
+What would `[2].flatMap(n => [[n, n]])` return? Write down your answer before trying it.
+
+<details>
+<summary>Check the shape one step at a time</summary>
+
+| Expression | Result |
+| --- | --- |
+| `[2].map(n => [[n, n]])` | `[[[2, 2]]]` |
+| `[2].flatMap(n => [[n, n]])` | `[[2, 2]]` |
+
+If you wrote `[2, 2]`, draw one box for each pair of brackets in the first row. Remove just the grouping introduced by the callback’s outer array. One pair of values still travels together. That remaining pair determines what the next function receives.
+
+</details>
+
 ## 1. Preserve the shape
 
 A function from `a` to `b` can be lifted to work on a container. In Haskell notation, `fmap :: (a -> b) -> f a -> f b`. For a JavaScript array, `map` applies the callback to each present element and returns a new array.
@@ -69,4 +85,4 @@ const allowed = composePromises(canWrite, getUserById)
 Promise.all([allowed(3), allowed(7)]).then(console.log) // [true, false]
 ```
 
-Here a missing user resolves to `null` and the permission check returns `false`. If the lookup rejects, the rejection propagates through `then`. The code illustrates chaining with familiar JavaScript APIs. It is not a proof that every object exposing `map` or `then` satisfies the corresponding mathematical laws.
+Here a missing user resolves to `null` and the permission check returns `false`. If the lookup rejects, the rejection propagates through `then`. These examples illustrate chaining. Establishing the mathematical laws for any particular implementation requires a separate argument.
