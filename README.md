@@ -1,325 +1,72 @@
-# Functors & Categories
+# From `map` to `flatMap` in JavaScript
 
-When you see a functor datatype, you
-should think “mappable”. In JavaScript, functor types are typically represented as an object with a
-.map() method that maps from inputs to outputs.
+Suppose a function returns three copies of its input. Feed it a list of numbers. Do you want a list of groups, or a single list of numbers? The difference is visible in one line of output.
 
-In category theory, a functor is a structure preserving map from category to category, where
-“structure preserving” means that the relationships between objects and morphisms are retained.
+```js
+const echo = n => x => Array(n).fill(x)
+const values = [1, 2, 3]
 
-The JavaScript array .map() method is a good example of a functor, but many other kinds of objects
-can be mapped over as well, including promises, streams, trees, objects, etc.
-
-The point of a functor is to apply a given function to
-values contained within the context of the structure.
-
-In Haskell, the functor map operation is called fmap and has the signature:
-
-```haskell
-fmap :: (a -> b) -> f a -> f b
+console.log(values.map(echo(3)))     // [[1,1,1], [2,2,2], [3,3,3]]
+console.log(values.flatMap(echo(3))) // [1,1,1,2,2,2,3,3,3]
 ```
 
-Given a function that takes an a and returns a b and a box with zero or more as inside it: fmap returns
-a box with zero or more bs inside it. The f a and f b bits can be read as “a functor of a” and “a
-functor of b”, meaning f a has as inside the box, and f b has bs inside the box.
+These notes explore function composition, functors and monads through small examples. Copy each code block separately into a recent Node.js REPL. The examples need no packages or network calls.
 
+## 1. Preserve the shape
 
+A function from `a` to `b` can be lifted to work on a container. In Haskell notation, `fmap :: (a -> b) -> f a -> f b`. For a JavaScript array, `map` applies the callback to each present element and returns a new array.
 
-In Javscript,
+![Composition of ordinary functions](composingFunctions.png)
+![Mapping functions inside a context](composingFunctors.png)
 
-```javascript
-functor.map = Functor(a) ~> (a => b) => Functor(b)
+A functor preserves identity and composition. For pure functions of a single argument, mapping an identity function preserves the values. Mapping `g` followed by `f` gives the same values as mapping their composition once.
+
+```js
+const assert = require("node:assert/strict")
+const nums = [0, 2, 20]
+const g = n => n + 1
+const f = n => n * 2
+
+assert.deepEqual(nums.map(x => x), nums)
+assert.deepEqual(nums.map(g).map(f), nums.map(x => f(g(x))))
 ```
 
-The squiggly arrow (∼>) represents the instance being mapped over — the value that this points to.
-It’s analogous to the f a in the Haskell signature above.
-You can read the signature as functor.map, beginning with a functor of a, take a function from a to
-b, and return a functor of b.
+![Functor identity and composition laws](functorLaws.png)
 
-Using a functor is easy — just call .map():
-```javascript
-const a = [1, 2, 3];
-const b = a.map(x => x * 2);
+The single-argument condition matters. Array callbacks also receive the index and the source array. A callback that inspects those extra arguments can distinguish the two pipelines.
 
-console.log(
- b // [2, 4, 6]
-);
-```
+## 2. Build a small container
 
-## Functor Laws
+Here `Identity` wraps one value. Its `map` method returns a fresh wrapper, so a second transformation can use the same interface. Currying `map` lets us reuse `doubleEach` on either an array or a wrapper.
 
-![alt text](./functorLaws.png "functor laws")
-
-Identity
-```javascript
-1 const a = [20];
-2 const b = a.map(a => a);
-3
-4 console.log(
-5 a.toString() === b.toString() // true
-6 );
-```
-
-Composition
-```javascript
-1 const g = n => n + 1;
-2 const f = n => n * 2;
-3 const mappable = [20];
-4
-5 const a = mappable.map(g).map(f);
-6 const b = mappable.map(x => f(g(x)));
-7
-8 console.log(
-9 a.toString() === b.toString() // true
-10 );
-```
-
-## Build Your Own Functor
-
-
-Here’s a simple example of a functor:
-```javascript
+```js
 const Identity = value => ({
-map: fn => Identity(fn(value))
-});
+  value,
+  map: fn => Identity(fn(value))
+})
+const map = fn => container => container.map(fn)
+const doubleEach = map(n => n * 2)
+
+console.log(doubleEach(Identity(4)).value) // 8
+console.log(doubleEach([4]))               // [8]
 ```
 
-Identity takes a value and returns an object with a .map() method. The .map() method takes
-a function and returns the result of applying the function to the value inside the Identity. The
-returned value is wrapped inside another Identity. Functor maps always return an instance of the
-same functor type.
+## 3. Compose functions that already return a container
 
+The earlier `echo` function has the shape `a -> Array(a)`. Calling `map` places each returned array inside the outer array. Calling `flatMap` removes one level. This ability to chain container-producing functions is the motivation for monadic composition.
 
-As you can see, Identity satisfies the functor laws:
-```javascript
-const Identity = value => ({
-map: fn => Identity(fn(value))
-});
+![How a nested result changes the next function’s input](monadBridge.png)
+![Comparison of map and flatMap](monadChart.png)
 
-// trace() is a utility to let you easily inspect
-// the contents.
-const trace = x => {
-console.log(x);
-return x;
-};
+In an asynchronous example, a function checking permissions needs the resolved user. Calling it directly on a pending promise would inspect the wrong object. Use `then` to pass the resolved value along.
 
-const u = Identity(2);
-// Identity law
-const r1 = u; // Identity(2)
-const r2 = u.map(x => x); // Identity(2)
+```js
+const getUserById = async id => id === 3 ? { role: "Author" } : null
+const canWrite = async user => user?.role === "Author"
+const composePromises = (f, g) => x => g(x).then(f)
+const allowed = composePromises(canWrite, getUserById)
 
-r1.map(trace); // 2
-r2.map(trace); // 2
-
-const f = n => n + 1;
-const g = n => n * 2;
-
-// Composition law
-const r3 = u.map(x => f(g(x))); // Identity(5)
-const r4 = u.map(g).map(f); // Identity(5)
-
-r3.map(trace); // 5
-r4.map(trace); // 5
+Promise.all([allowed(3), allowed(7)]).then(console.log) // [true, false]
 ```
 
-Now you can map over any data type, just like you can map over an array. You can add the map
-method to any custom data type.
-
-## Curried Map
-
-What if you want a generic map that works with any functor? You could partially apply arguments
-to create new mapping functions that work with any mappable type!
-
-```javascript
-// import curry from 'lodash/fp/curry';
-// OR use this magic spell:
-const curry = (
-f, arr = []
-) => (...args) => (
-a => a.length === f.length ?
-f(...a) :
-curry(f, a)
-)([...arr, ...args]);
-
-const Identity = value => ({
-map: fn => Identity(fn(value))
-});
-
-const map = curry((fn, mappable) => mappable.map(fn));
-const log = x => console.log(x);
-
-const double = n => n * 2;
-const mdouble = map(double);
-
-mdouble(Identity(4)).map(log); // 8
-mdouble([4]).map(log); // 8
-```
-
-# Monads
-
-Example of a functor context in JavaScript:
-
-```javascript
-const x = 20; // Some data of type `a`
-const f = n => n * 2; // A function from `a` to `b`
-
-
-const arr = Array.of(x); // The type lift. Type lift means to lift a type into a context, wrapping values inside a data type that supplies
-the computational context a => M(a).
-// JS has type lift sugar for arrays: [x]
-
-// .map() applies the function f to the value x
-// in the context of the array.
-const result = arr.map(f); // [40]
-
-
-
-const echo = n => x => Array.from({ length: n }).fill(x);
-
-console.log(
-[1, 2, 3].map( echo(3) )
-// [[1, 1, 1], [2, 2, 2], [3, 3, 3]]
-);
-
-
-// FlatMap is the operation that defines a monad. It combines map and flatten into a single
-operation used to compose type lifting functions (a => M(b)).
-console.log(
-[1, 2, 3].flatMap(echo(3))
-// => [1, 1, 1, 2, 2, 2, 3, 3, 3]
-);
-```
-
-![alt text](./composingFunctions.png "composing functions")
-
-Composing with functors is also easy if you’re mapping F(a) => F(b) because the types line up
-![alt text](./composingFunctors.png "composing functors")
-
-![alt text](./monadBridge.png "monad")
-
-![alt text](./monadChart.png "monad")
-
-Here is an example when Monad is needed.
-
-```javascript
-const compose = (...fns) => x => fns.reduceRight((y, f) => f(y), x);
-
-const trace = label => value => {
-console.log(`${ label }: ${ value }`);
-return value;
-};
-
-
-const label = 'API call composition';
-
-// a => Promise(b)
-const getUserById = id => id === 3 ?
-Promise.resolve({ name: 'Kurt', role: 'Author' }) :
-undefined;
-
-// b => Promise(c)
-const hasPermission = ({ role }) => (
-Promise.resolve(role === 'Author')
-);
-
-// Try to compose them. Warning: this will fail.
-const authUser = compose(hasPermission, getUserById);
-
-// Oops! Always false!
-authUser(3).then(trace(label));
-```
-
-When we try to compose hasPermission() with getUserById() to form authUser() we run into
-a big problem because hasPermission() is expecting a User object and getting a Promise(User)
-instead.
-
-```javascript
-const compose = (...fns) => x => fns.reduceRight((y, f) => f(y), x);
-
-const trace = label => value => {
-console.log(`${ label }: ${ value }`);
-return value;
-};
-
-// Hidden in that weird reducer is the algebraic definition of function composition: f(g(x)).
-// const compose = (f, g) => x => f(g(x));
-const composeM = flatMap => (...ms) => (
-ms.reduce((f, g) => x => g(x)[flatMap](f))
-);
-
-const composePromises = composeM('then');
-
-const label = 'API call composition';
-
-// a => Promise(b)
-const getUserById = id => id === 3 ?
-Promise.resolve({ name: 'Kurt', role: 'Author' }) :
-undefined;
-
-// b => Promise(c)
-const hasPermission = ({ role }) => (
-Promise.resolve(role === 'Author')
-);
-
-// Compose the functions (this works!)
-const authUser = composePromises(hasPermission, getUserById);
-
-authUser(3).then(trace(label)); // true
-```
-
-to understand composeM, let's understand composeMap -> composePromise -> composeM
-```javascript
-const composeMap = (...ms) => (
-ms.reduce((f, g) => x => g(x).map(f))
-);
-
-// e.g. ms = [f1, f2, f3]
-f == x => f2(x).map(f1)
-g == f3
-
-x => f3(x).map(z => f2(z).map(f1))
-i.e. x => f1(f2(f3(x)))
-```
-
-by the same token, composePromises() by replacing map with then
-```javascript
-const composePromises = (...ms) => (
-ms.reduce((f, g) => x => g(x).then(f))
-);
-
-
-const trace = label => value => {
-console.log(`${ label }: ${ value }`);
-return value;
-};
-
-const label = 'Promise composition';
-
-const g = n => Promise.resolve(n + 1);
-const f = n => Promise.resolve(n * 2);
-
-const h = composePromises(f, g);
-
-h(20).then(trace(label));
-```
-
-A step further, using a higher-order functino to handle both
-```javascript
-const composeM = method => (...ms) => (
-ms.reduce((f, g) => x => g(x)[method](f))
-);
-// Now we can write the specialized implementations like this:
-const composePromises = composeM('then');
-const composeMap = composeM('map');
-const composeFlatMap = composeM('flatMap');
-```
-
-## Conclusions
-Monads are a way to compose type lifting functions: g: a => M(b), f: b => M(c). To accomplish
-this, monads must flatten M(b) to b before applying f(). In other words, functors are things you can
-map over. Monads are things you can flatMap over:
-
-
-
-
-
+Here a missing user resolves to `null` and the permission check returns `false`. If the lookup rejects, the rejection propagates through `then`. The code illustrates chaining with familiar JavaScript APIs. It is not a proof that every object exposing `map` or `then` satisfies the corresponding mathematical laws.
